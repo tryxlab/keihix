@@ -19,12 +19,16 @@
 * **【設定時】設定画面（ `SettingsScreen.kt` ）:**
   **「Google AI Studio でキーを取得（無料）」** ボタンから直接発行ページを開けるようにし、その下に **「キーを入れられない・お困りの方はこちら」** ダイアログを追加しました。会社・学校の Google Workspace アカウント制限時は個人の `@gmail.com` を使う対処法や、 **API キーがなくても「手入力で進む」から電帳法リネーム保存・CSV 記録・収支集計はすべて使えること** を案内しています。
 
+> ※ 配布形態・価格設定・ライセンス・KPI 計測方針の検討記録は [distribution_and_pricing_decision.md](../Docs/distribution_and_pricing_decision.md) に整理した。当初は有料買い切りアプリとしての配布も検討していたが、まずはダウンロード数・アクティブデバイス数を KPI とするため、 **課金コード・行動計測 SDK を持たない「完全無料アプリ」で先行公開する方針** へ見直している（将来の機能追加時における買い切り IAP 拡張の余地は残す）。
+
 ---
 
 ## 次回執筆・公開前に確認すべき事項（TODO メモ）
 
-* [ ] Google Play デベロッパー登録（ \$25 ）と公開形態の最終確認（有料買い切りアプリ vs 無料＋アプリ内課金）
+* [ ] Google Play デベロッパー登録（ \$25 ）と完全無料アプリ先行公開の最終確認（将来 IAP を足す場合の設計余地含む）
+* [ ] OSS ライセンスの最終確定（Apache License 2.0 vs MIT）と `LICENSE` ファイルの整備
 * [ ] 新規個人アカウントにおけるクローズドテスト要件（テスター人数・日数）の実体験確認
 * [ ] Google OAuth 同意画面（ `drive.file` スコープ）の本番公開審査手順とプライバシーポリシー URL の設置
-* [ ] Play ストアの返金ポリシー表現や、Google Workspace での AI Studio 制限の最新挙動の事実確認
+* [ ] Gemini API 無料枠のデータ利用・学習ポリシーの最新規約確認と、 `Docs/store_listing_and_setup_guide.md` / `Docs/user_guide.md` への補足追記（および「一生使える」等の断定表現がないことの確認）
+* [ ] Google Workspace での AI Studio 制限の最新挙動の事実確認
 * [ ] ストア掲載用スクリーンショット・アプリアイコン・リリース署名（Play App Signing / ProGuard）の動作確認
