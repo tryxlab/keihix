@@ -2,8 +2,6 @@ package com.keihix.app.ui.screens.settings
 
 import android.accounts.AccountManager
 import android.app.Activity
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,10 +30,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.OpenInNew
@@ -59,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,15 +68,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.keihix.app.byok.ByokApiKeyParser
+import com.keihix.app.byok.ByokBrowserLauncher
+import com.keihix.app.byok.ByokClipboardDetectedDialog
+import com.keihix.app.byok.ByokSetupWizardDialog
+import com.keihix.app.byok.ByokThemeColors
+import com.keihix.app.byok.ByokWizardConfig
 import com.keihix.app.data.drive.GoogleAuthStatus
+import kotlinx.coroutines.delay
 import com.keihix.app.ui.screens.disclaimer.KiteiPreviewDialog
 import com.keihix.app.ui.theme.DarkBackground
 import com.keihix.app.ui.theme.DarkBorder
@@ -102,7 +111,61 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsState()
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
+    val windowInfo = LocalWindowInfo.current
+    var leftWindowForPortal by remember { mutableStateOf(false) }
     var showApiKeyHelpDialog by remember { mutableStateOf(false) }
+    var showSetupWizardDialog by remember { mutableStateOf(false) }
+
+    val byokConfig = remember {
+        ByokWizardConfig(
+            providerName = "Gemini API",
+            keyPortalName = "Google AI Studio",
+            keyPortalUrl = "https://aistudio.google.com/apikey",
+            keyPlaceholder = "AQ. / AIzaSy...",
+            fallbackNote = "※ キーなしでも Google Drive 連携が完了していれば、「手入力で進む」から証憑保存・CSV記録・収支集計はすべて利用できます。"
+        )
+    }
+
+    val byokThemeColors = remember {
+        ByokThemeColors(
+            surface = DarkSurface,
+            surfaceVariant = DarkSurfaceVariant,
+            border = DarkBorder,
+            primary = PrimaryEmerald,
+            accent = SecondaryTeal,
+            textPrimary = TextPrimary,
+            textSecondary = TextSecondary,
+            textMuted = TextMuted,
+            success = SuccessGreen,
+            error = ErrorRed
+        )
+    }
+
+    fun launchAiStudioPortal() {
+        viewModel.markAwaitingKeyFromPortal()
+        ByokBrowserLauncher.openKeyPortal(
+            context = context,
+            url = byokConfig.keyPortalUrl,
+            toolbarColorArgb = DarkSurface.toArgb()
+        )
+    }
+
+    // Android 10+ では Window Focus 獲得後でないとクリップボードを読めないため、
+    // フォーカス喪失→復帰のタイミングを待って 1 回だけチェックする
+    LaunchedEffect(windowInfo.isWindowFocused, uiState.awaitingKeyFromPortal) {
+        if (!uiState.awaitingKeyFromPortal) {
+            leftWindowForPortal = false
+            return@LaunchedEffect
+        }
+        if (!windowInfo.isWindowFocused) {
+            leftWindowForPortal = true
+        } else if (leftWindowForPortal) {
+            delay(200)
+            leftWindowForPortal = false
+            val clipboardText = ByokBrowserLauncher.readClipboardText(context)
+            viewModel.onReturnedFromPortal(clipboardText)
+        }
+    }
 
     // Android システムの「戻る」ジェスチャー / キーにも対応
     BackHandler {
@@ -160,203 +223,8 @@ fun SettingsScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                // Section 1: Gemini API設定 (BYOK)
-                SettingsSection(title = "1. Gemini API設定 (BYOK)") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(DarkSurface)
-                            .border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
-                            .padding(18.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.VpnKey,
-                                contentDescription = null,
-                                tint = PrimaryEmeraldLight,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Gemini API キー",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary
-                            )
-                            Spacer(modifier = Modifier.weight(1f))
-                            if (uiState.hasApiKey) {
-                                TextButton(onClick = { viewModel.clearApiKey() }) {
-                                    Text("削除", color = ErrorRed, fontSize = 12.sp)
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        if (uiState.hasApiKey && uiState.currentApiKeyInput.isEmpty()) {
-                            Text(
-                                text = "登録済み: ${uiState.maskedApiKey}",
-                                color = PrimaryEmeraldLight,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "キーを変更する場合は、以下に新しいAPIキーを入力してください。",
-                                color = TextSecondary,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                        }
-
-                        OutlinedTextField(
-                            value = uiState.currentApiKeyInput,
-                            onValueChange = { viewModel.onApiKeyInputChange(it) },
-                            placeholder = { Text("AIzaSy... (APIキーを入力)", color = TextMuted) },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            visualTransformation = if (uiState.isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { viewModel.togglePasswordVisibility() }) {
-                                    Icon(
-                                        imageVector = if (uiState.isPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                        contentDescription = null,
-                                        tint = TextSecondary
-                                    )
-                                }
-                            },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PrimaryEmerald,
-                                unfocusedBorderColor = DarkBorder,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary,
-                                focusedContainerColor = DarkSurfaceVariant,
-                                unfocusedContainerColor = DarkSurfaceVariant
-                            ),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = {
-                                focusManager.clearFocus()
-                                viewModel.testAndSaveApiKey()
-                            })
-                        )
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Button(
-                                onClick = {
-                                    focusManager.clearFocus()
-                                    viewModel.testAndSaveApiKey()
-                                },
-                                enabled = uiState.testStatus !is ApiKeyTestStatus.Testing,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PrimaryEmerald,
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                if (uiState.testStatus is ApiKeyTestStatus.Testing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        color = Color.White,
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("接続テスト")
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            // Model Badge
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(PrimaryEmeraldContainer)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = "Gemini 3.1 Flash-Lite",
-                                    color = PrimaryEmeraldLight,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        // Test Status Result
-                        when (val status = uiState.testStatus) {
-                            is ApiKeyTestStatus.Success -> {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("接続成功: APIキーは暗号化領域に保存されました", color = SuccessGreen, fontSize = 12.sp)
-                                }
-                            }
-                            is ApiKeyTestStatus.Error -> {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text("エラー: ${status.message}", color = ErrorRed, fontSize = 12.sp)
-                            }
-                            else -> Unit
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-                        HorizontalDivider(color = DarkBorder)
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedButton(
-                            onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
-                                context.startActivity(intent)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.OpenInNew,
-                                contentDescription = null,
-                                tint = SecondaryTeal,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Google AI Studio でキーを取得（無料）",
-                                color = SecondaryTeal,
-                                fontSize = 13.sp
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        TextButton(
-                            onClick = { showApiKeyHelpDialog = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.HelpOutline,
-                                contentDescription = null,
-                                tint = TextSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "キーを入れられない・お困りの方はこちら",
-                                color = TextSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-
-                // Section 2: Google Drive連携
-                SettingsSection(title = "2. Google Drive連携") {
+                // Section 1: Google Drive 連携（必須）
+                SettingsSection(title = "1. Google Drive 連携（必須）") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -490,6 +358,276 @@ fun SettingsScreen(
                     }
                 }
 
+                // Section 2: Gemini API 設定（BYOK・AI自動読取）
+                SettingsSection(title = "2. Gemini API 設定（BYOK・AI自動読取）") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(DarkSurface)
+                            .border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
+                            .padding(18.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.VpnKey,
+                                contentDescription = null,
+                                tint = PrimaryEmeraldLight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Gemini API キー",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            if (uiState.hasApiKey) {
+                                TextButton(onClick = { viewModel.clearApiKey() }) {
+                                    Text("削除", color = ErrorRed, fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (!uiState.hasApiKey) {
+                            Button(
+                                onClick = { showSetupWizardDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PrimaryEmerald,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("かんたん取得ウィザード（無料・約2分）")
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+
+                        if (uiState.hasApiKey && uiState.currentApiKeyInput.isEmpty()) {
+                            Text(
+                                text = "登録済み: ${uiState.maskedApiKey}",
+                                color = PrimaryEmeraldLight,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "キーを変更する場合は、以下に新しいAPIキーを入力してください。",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+
+                        OutlinedTextField(
+                            value = uiState.currentApiKeyInput,
+                            onValueChange = { viewModel.onApiKeyInputChange(it) },
+                            placeholder = { Text("AQ. または AIzaSy... (APIキーを入力)", color = TextMuted) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            visualTransformation = if (uiState.isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { viewModel.togglePasswordVisibility() }) {
+                                    Icon(
+                                        imageVector = if (uiState.isPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = TextSecondary
+                                    )
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PrimaryEmerald,
+                                unfocusedBorderColor = DarkBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                focusedContainerColor = DarkSurfaceVariant,
+                                unfocusedContainerColor = DarkSurfaceVariant
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                focusManager.clearFocus()
+                                viewModel.testAndSaveApiKey()
+                            })
+                        )
+
+                        if (!uiState.inputHint.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = uiState.inputHint ?: "",
+                                color = SecondaryTeal,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    viewModel.testAndSaveApiKey()
+                                },
+                                enabled = uiState.testStatus !is ApiKeyTestStatus.Testing,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PrimaryEmerald,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                if (uiState.testStatus is ApiKeyTestStatus.Testing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("接続テスト")
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(10.dp))
+
+                            // Model Badge
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(PrimaryEmeraldContainer)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Gemini 3.1 Flash-Lite",
+                                    color = PrimaryEmeraldLight,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = {
+                                focusManager.clearFocus()
+                                val clipboardText = ByokBrowserLauncher.readClipboardText(context)
+                                viewModel.pasteAndTestFromClipboard(clipboardText)
+                            },
+                            enabled = uiState.testStatus !is ApiKeyTestStatus.Testing,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentPaste,
+                                contentDescription = null,
+                                tint = PrimaryEmeraldLight,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "クリップボードから貼付＆テスト",
+                                color = PrimaryEmeraldLight,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        // Test Status Result
+                        when (val status = uiState.testStatus) {
+                            is ApiKeyTestStatus.Success -> {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("接続成功: APIキーは暗号化領域に保存されました", color = SuccessGreen, fontSize = 12.sp)
+                                }
+                            }
+                            is ApiKeyTestStatus.Error -> {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("エラー: ${status.message}", color = ErrorRed, fontSize = 12.sp)
+                            }
+                            else -> Unit
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = DarkBorder)
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (uiState.hasApiKey) {
+                            OutlinedButton(
+                                onClick = { showSetupWizardDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = PrimaryEmeraldLight,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "かんたん取得ウィザード（無料・約2分）",
+                                    color = PrimaryEmeraldLight,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+
+                        OutlinedButton(
+                            onClick = { launchAiStudioPortal() },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInNew,
+                                contentDescription = null,
+                                tint = SecondaryTeal,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Google AI Studio でキーを取得（無料）",
+                                color = SecondaryTeal,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        TextButton(
+                            onClick = { showApiKeyHelpDialog = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.HelpOutline,
+                                contentDescription = null,
+                                tint = TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "キーを入れられない・お困りの方はこちら",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+
                 // Section 3: 事務処理規程
                 SettingsSection(title = "3. 電帳法・事務処理規程") {
                     Box(
@@ -576,9 +714,33 @@ fun SettingsScreen(
             ApiKeyHelpDialog(
                 onDismiss = { showApiKeyHelpDialog = false },
                 onOpenAiStudio = {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
-                    context.startActivity(intent)
+                    showApiKeyHelpDialog = false
+                    launchAiStudioPortal()
                 }
+            )
+        }
+
+        if (showSetupWizardDialog) {
+            ByokSetupWizardDialog(
+                config = byokConfig,
+                colors = byokThemeColors,
+                onDismiss = { showSetupWizardDialog = false },
+                onLaunchPortal = {
+                    showSetupWizardDialog = false
+                    launchAiStudioPortal()
+                }
+            )
+        }
+
+        val detectedKey = uiState.detectedClipboardKey
+        if (detectedKey != null) {
+            ByokClipboardDetectedDialog(
+                maskedKey = ByokApiKeyParser.maskKey(detectedKey),
+                isTesting = uiState.testStatus is ApiKeyTestStatus.Testing,
+                errorMessage = (uiState.testStatus as? ApiKeyTestStatus.Error)?.message,
+                colors = byokThemeColors,
+                onConfirm = { viewModel.confirmDetectedClipboardKey() },
+                onDismiss = { viewModel.dismissDetectedClipboardKey() }
             )
         }
     }
@@ -606,7 +768,7 @@ private fun ApiKeyHelpDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "■ 最短取得手順（無料・約2分）\n1. 下のボタンから Google AI Studio を開く\n2. 個人の Google アカウントでログイン\n3.「Create API key」で生成された「AIzaSy...」をコピーして設定欄へ貼り付け",
+                    text = "■ 最短取得手順（無料・約2分）\n1. 下のボタンから Google AI Studio を開く\n2. 個人の Google アカウントでログイン\n3.「Create API key」で生成された「AQ.... / AIzaSy...」をコピーして設定欄へ貼り付け",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     lineHeight = 18.sp
