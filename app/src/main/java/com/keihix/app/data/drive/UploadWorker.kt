@@ -76,7 +76,7 @@ class UploadWorker(
                 Result.success(workDataOf(KEY_RESULT_PATH to saveResult.relativeDrivePath))
             }
             is DriveSaveResult.Error -> {
-                if (isRetryableError(saveResult.message) && runAttemptCount < MAX_RETRY_ATTEMPTS) {
+                if (saveResult.isRetryable && isRetryableError(saveResult.message) && runAttemptCount < MAX_RETRY_ATTEMPTS) {
                     Result.retry()
                 } else {
                     failureResult(saveResult.message)
@@ -216,8 +216,11 @@ class UploadWorker(
 
         internal fun isRetryableError(message: String): Boolean {
             val lower = message.lowercase()
-            // 認証エラーや未連携時はリトライしても回復しないため即失敗扱い
-            val nonRetryable = listOf("連携", "認証", "権限", "トークン", "oauth", "sha-1", "token", "401", "403")
+            // 認証・同意・未連携・OAuth設定ミスはリトライしても回復しないため即失敗扱い
+            val nonRetryable = listOf(
+                "連携", "サインイン", "認証", "権限", "許可", "同意",
+                "トークン", "oauth", "sha-1", "token", "unregistered", "googleauth", "401", "403"
+            )
             return nonRetryable.none { it in lower }
         }
     }

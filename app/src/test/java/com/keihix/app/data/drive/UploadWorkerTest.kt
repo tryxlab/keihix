@@ -51,9 +51,14 @@ class UploadWorkerTest {
     @Test
     fun `isRetryableError distinguishes network errors from auth errors`() {
         assertTrue(UploadWorker.isRetryableError("SocketTimeoutException: timeout"))
+        assertTrue(UploadWorker.isRetryableError("UnknownHostException: Unable to resolve host"))
         assertTrue(UploadWorker.isRetryableError("503 Service Unavailable"))
         assertFalse(UploadWorker.isRetryableError("Google アカウントと連携されていません"))
+        assertFalse(UploadWorker.isRetryableError("Google Drive にサインインしていません。"))
+        assertFalse(UploadWorker.isRetryableError("Google Drive へのアクセス許可が必要です。表示される同意画面で許可してください。"))
         assertFalse(UploadWorker.isRetryableError("Google Drive の認証に失敗しました（OAuth / SHA-1）"))
+        assertFalse(UploadWorker.isRetryableError("GetToken failed with status code: UNREGISTERED_ON_API_CONSOLE"))
+        assertFalse(UploadWorker.isRetryableError("GoogleAuthIOException"))
         assertFalse(UploadWorker.isRetryableError("401 Unauthorized"))
     }
 }

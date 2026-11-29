@@ -37,7 +37,8 @@ sealed interface DriveSaveResult {
 
     data class Error(
         val message: String,
-        val cause: Throwable? = null
+        val cause: Throwable? = null,
+        val isRetryable: Boolean = true
     ) : DriveSaveResult
 }
 
