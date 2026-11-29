@@ -15,6 +15,7 @@ googleid = "1.1.1"
 generativeai = "0.9.0"
 kotlinxSerialization = "1.7.3"
 workManager = "2.9.1"
+browser = "1.8.0"
 junit = "4.13.2"
 
 [libraries]
@@ -30,6 +31,7 @@ androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-toolin
 androidx-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
+androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
 
 # Security & BYOK Key Storage
 androidx-security-crypto = { group = "androidx.security", name = "security-crypto-ktx", version.ref = "securityCrypto" }

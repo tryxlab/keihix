@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Warning
@@ -37,15 +38,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.keihix.app.ui.theme.DarkBackground
 import com.keihix.app.ui.theme.DarkBorder
 import com.keihix.app.ui.theme.DarkSurface
@@ -65,6 +71,13 @@ fun DisclaimerScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val scrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
+    val canScrollDown by remember { derivedStateOf { scrollState.canScrollForward } }
+    val remainingCount = listOf(
+        uiState.isTaxAdviceUnderstood,
+        uiState.isKiteiUnderstood,
+        uiState.isSelfResponsibilityAccepted
+    ).count { !it }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -118,99 +131,166 @@ fun DisclaimerScreen(
                 modifier = Modifier.padding(bottom = 16.dp)
             )
 
-            // Scrollable Cards
-            Column(
+            // Scrollable Cards + Bottom Scroll Hint Overlay
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxWidth()
             ) {
-                DisclaimerCard(
-                    icon = Icons.Default.Info,
-                    iconTint = PrimaryEmeraldLight,
-                    title = "ご利用に必要なもの（事前確認）",
-                    description = "・Google アカウント（必須）：証憑ファイルとCSV台帳の保存に Google Drive を使用します。\n・Gemini API キー（AI自動抽出・AI質問に必要）：Google AI Studio で無料取得できます（未設定でも手入力＋Drive保存・集計は利用可能です）。"
-                )
-
-                DisclaimerCard(
-                    icon = Icons.Default.Warning,
-                    iconTint = WarningAmber,
-                    title = "税務助言非該当の確認",
-                    description = "本アプリは税理士等の助言を提供するものではなく、税務上の責任は負いません。仕訳の最終確定・確定申告書類の提出はご自身の責任で行ってください。"
-                )
-
-                DisclaimerCard(
-                    icon = Icons.Default.Article,
-                    iconTint = SecondaryTeal,
-                    title = "電帳法・事務処理規程の備え付け",
-                    description = "電子帳簿保存法の電子取引データ保存要件を満たすため、国税庁ひな形に準拠した「事務処理規程」の備え付けとGoogle Drive命名規則・CSVログにより適法に運用します。"
-                )
-
-                DisclaimerCard(
-                    icon = Icons.Default.Lock,
-                    iconTint = PrimaryEmeraldLight,
-                    title = "ゼロ・インフラとBYOKの仕組み",
-                    description = "開発者サーバーは一切存在せず、データは端末ローカルとご自身のGoogle Driveのみに保存されます。Gemini APIキーも端末の暗号化領域（EncryptedSharedPreferences）に安全に保持されます。"
-                )
-
-                Row(
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.Center
+                        .fillMaxSize()
+                        .verticalScroll(scrollState),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    TextButton(onClick = { viewModel.showKiteiDialog() }) {
+                    DisclaimerCard(
+                        icon = Icons.Default.Info,
+                        iconTint = PrimaryEmeraldLight,
+                        title = "ご利用に必要なもの（事前確認）",
+                        description = "・Google アカウント（必須）：証憑ファイルとCSV台帳の保存に Google Drive を使用します。\n・Gemini API キー（AI自動抽出・AI質問に必要）：Google AI Studio で無料取得できます（未設定でも手入力＋Drive保存・集計は利用可能です）。"
+                    )
+
+                    DisclaimerCard(
+                        icon = Icons.Default.Warning,
+                        iconTint = WarningAmber,
+                        title = "税務助言非該当の確認",
+                        description = "本アプリは税理士等の助言を提供するものではなく、税務上の責任は負いません。仕訳の最終確定・確定申告書類の提出はご自身の責任で行ってください。"
+                    )
+
+                    DisclaimerCard(
+                        icon = Icons.Default.Article,
+                        iconTint = SecondaryTeal,
+                        title = "電帳法・事務処理規程の備え付け",
+                        description = "電子帳簿保存法の電子取引データ保存要件を満たすため、国税庁ひな形に準拠した「事務処理規程」の備え付けとGoogle Drive命名規則・CSVログにより適法に運用します。"
+                    )
+
+                    DisclaimerCard(
+                        icon = Icons.Default.Lock,
+                        iconTint = PrimaryEmeraldLight,
+                        title = "ゼロ・インフラとBYOKの仕組み",
+                        description = "開発者サーバーは一切存在せず、データは端末ローカルとご自身のGoogle Driveのみに保存されます。Gemini APIキーも端末の暗号化領域（EncryptedSharedPreferences）に安全に保持されます。"
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        TextButton(onClick = { viewModel.showKiteiDialog() }) {
+                            Text(
+                                text = "事務処理規程（ひな形）の全文を確認する",
+                                color = SecondaryTeal,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Checkboxes
+                    CheckboxRow(
+                        checked = uiState.isTaxAdviceUnderstood,
+                        onCheckedChange = { viewModel.toggleTaxAdvice() },
+                        text = "税務助言を行わないツールであり、申告は自己責任であることを確認しました。"
+                    )
+
+                    CheckboxRow(
+                        checked = uiState.isKiteiUnderstood,
+                        onCheckedChange = { viewModel.toggleKitei() },
+                        text = "電帳法対応として「事務処理規程」を備え付けて運用することを理解しました。"
+                    )
+
+                    CheckboxRow(
+                        checked = uiState.isSelfResponsibilityAccepted,
+                        onCheckedChange = { viewModel.toggleSelfResponsibility() },
+                        text = "ゼロ・インフラ・BYOKの仕組みを理解し、自己責任で利用することに同意します。"
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
+                if (canScrollDown) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(64.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        DarkBackground.copy(alpha = 0.95f)
+                                    )
+                                )
+                            )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(DarkSurfaceVariant)
+                            .border(1.dp, SecondaryTeal.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                            .clickable {
+                                coroutineScope.launch {
+                                    scrollState.animateScrollTo(scrollState.maxValue)
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = SecondaryTeal,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "事務処理規程（ひな形）の全文を確認する",
-                            color = SecondaryTeal,
-                            fontSize = 13.sp
+                            text = "下へスクロールして同意チェック",
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Checkboxes
-                CheckboxRow(
-                    checked = uiState.isTaxAdviceUnderstood,
-                    onCheckedChange = { viewModel.toggleTaxAdvice() },
-                    text = "税務助言を行わないツールであり、申告は自己責任であることを確認しました。"
-                )
-
-                CheckboxRow(
-                    checked = uiState.isKiteiUnderstood,
-                    onCheckedChange = { viewModel.toggleKitei() },
-                    text = "電帳法対応として「事務処理規程」を備え付けて運用することを理解しました。"
-                )
-
-                CheckboxRow(
-                    checked = uiState.isSelfResponsibilityAccepted,
-                    onCheckedChange = { viewModel.toggleSelfResponsibility() },
-                    text = "ゼロ・インフラ・BYOKの仕組みを理解し、自己責任で利用することに同意します。"
-                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // CTA Button
+            // CTA Button (3 states: ready / scroll needed / check needed)
+            val buttonEnabled = uiState.canProceed || canScrollDown
             Button(
-                onClick = { viewModel.acceptDisclaimerAndProceed(onProceed) },
-                enabled = uiState.canProceed,
+                onClick = {
+                    if (uiState.canProceed) {
+                        viewModel.acceptDisclaimerAndProceed(onProceed)
+                    } else if (canScrollDown) {
+                        coroutineScope.launch {
+                            scrollState.animateScrollTo(scrollState.maxValue)
+                        }
+                    }
+                },
+                enabled = buttonEnabled,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = PrimaryEmerald,
+                    containerColor = if (uiState.canProceed) PrimaryEmerald else SecondaryTeal,
                     disabledContainerColor = DarkSurfaceVariant,
                     disabledContentColor = TextMuted
                 )
             ) {
                 Text(
-                    text = "同意してはじめる",
-                    fontSize = 16.sp,
+                    text = when {
+                        uiState.canProceed -> "同意してはじめる"
+                        canScrollDown -> "↓ 下の同意項目を確認する（残り ${remainingCount} 件）"
+                        else -> "上の同意項目（残り ${remainingCount} 件）をチェックしてください"
+                    },
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (uiState.canProceed) Color.White else TextMuted
+                    color = if (buttonEnabled) Color.White else TextMuted
                 )
             }
         }

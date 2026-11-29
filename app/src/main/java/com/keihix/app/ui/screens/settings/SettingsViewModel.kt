@@ -2,6 +2,7 @@ package com.keihix.app.ui.screens.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.keihix.app.byok.ByokApiKeyParser
 import com.keihix.app.data.drive.GoogleAuthManager
 import com.keihix.app.data.drive.GoogleAuthStatus
 import com.keihix.app.data.preference.UserPreferencesRepository
@@ -27,7 +28,10 @@ data class SettingsUiState(
     val isPasswordVisible: Boolean = false,
     val googleAuthStatus: GoogleAuthStatus = GoogleAuthStatus.NotConnected,
     val targetYear: Int = 2026,
-    val showKiteiDialog: Boolean = false
+    val showKiteiDialog: Boolean = false,
+    val awaitingKeyFromPortal: Boolean = false,
+    val detectedClipboardKey: String? = null,
+    val inputHint: String? = null
 )
 
 class SettingsViewModel(
@@ -67,7 +71,8 @@ class SettingsViewModel(
         _uiState.update {
             it.copy(
                 currentApiKeyInput = newValue,
-                testStatus = ApiKeyTestStatus.Idle
+                testStatus = ApiKeyTestStatus.Idle,
+                inputHint = null
             )
         }
     }
@@ -76,29 +81,164 @@ class SettingsViewModel(
         _uiState.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
     }
 
-    fun testAndSaveApiKey() {
-        val inputKey = _uiState.value.currentApiKeyInput.trim()
-        val keyToTest = if (inputKey.isNotBlank()) inputKey else secureKeyManager.getGeminiApiKey().orEmpty()
+    fun markAwaitingKeyFromPortal() {
+        _uiState.update { it.copy(awaitingKeyFromPortal = true) }
+    }
 
-        if (keyToTest.isBlank()) {
-            _uiState.update { it.copy(testStatus = ApiKeyTestStatus.Error("APIキーを入力してください")) }
+    fun onReturnedFromPortal(clipboardText: String?) {
+        if (!_uiState.value.awaitingKeyFromPortal) return
+        _uiState.update { it.copy(awaitingKeyFromPortal = false) }
+
+        val candidate = ByokApiKeyParser.extractCandidateFromClipboard(clipboardText) ?: return
+        val existingKey = secureKeyManager.getGeminiApiKey()
+        if (candidate == existingKey) return
+
+        _uiState.update {
+            it.copy(
+                detectedClipboardKey = candidate,
+                testStatus = ApiKeyTestStatus.Idle,
+                inputHint = null
+            )
+        }
+    }
+
+    fun dismissDetectedClipboardKey() {
+        _uiState.update {
+            it.copy(
+                detectedClipboardKey = null,
+                testStatus = if (it.testStatus is ApiKeyTestStatus.Error) ApiKeyTestStatus.Idle else it.testStatus
+            )
+        }
+    }
+
+    fun confirmDetectedClipboardKey() {
+        val candidate = _uiState.value.detectedClipboardKey ?: return
+        verifyAndSaveKey(
+            keyToTest = candidate,
+            saveOnSuccess = true,
+            clearDetectedOnSuccess = true
+        )
+    }
+
+    fun pasteAndTestFromClipboard(clipboardText: String?) {
+        if (clipboardText.isNullOrBlank()) {
+            _uiState.update {
+                it.copy(
+                    testStatus = ApiKeyTestStatus.Error("クリップボードが空です。先に API キーをコピーしてください"),
+                    inputHint = null
+                )
+            }
             return
         }
 
+        when (val diagnosis = ByokApiKeyParser.diagnoseInput(clipboardText)) {
+            is ByokApiKeyParser.KeyInputDiagnosis.Invalid -> {
+                _uiState.update {
+                    it.copy(
+                        testStatus = ApiKeyTestStatus.Error(diagnosis.message),
+                        inputHint = null
+                    )
+                }
+            }
+            is ByokApiKeyParser.KeyInputDiagnosis.Warning -> {
+                _uiState.update {
+                    it.copy(
+                        currentApiKeyInput = diagnosis.sanitizedKey,
+                        inputHint = diagnosis.hint
+                    )
+                }
+                verifyAndSaveKey(
+                    keyToTest = diagnosis.sanitizedKey,
+                    saveOnSuccess = true,
+                    clearDetectedOnSuccess = false
+                )
+            }
+            is ByokApiKeyParser.KeyInputDiagnosis.ValidCandidate -> {
+                _uiState.update {
+                    it.copy(
+                        currentApiKeyInput = diagnosis.sanitizedKey,
+                        inputHint = null
+                    )
+                }
+                verifyAndSaveKey(
+                    keyToTest = diagnosis.sanitizedKey,
+                    saveOnSuccess = true,
+                    clearDetectedOnSuccess = false
+                )
+            }
+        }
+    }
+
+    fun testAndSaveApiKey() {
+        val rawInput = _uiState.value.currentApiKeyInput
+        if (rawInput.isBlank()) {
+            val savedKey = secureKeyManager.getGeminiApiKey().orEmpty()
+            if (savedKey.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        testStatus = ApiKeyTestStatus.Error("APIキーを入力してください"),
+                        inputHint = null
+                    )
+                }
+                return
+            }
+            verifyAndSaveKey(
+                keyToTest = savedKey,
+                saveOnSuccess = false,
+                clearDetectedOnSuccess = false
+            )
+            return
+        }
+
+        when (val diagnosis = ByokApiKeyParser.diagnoseInput(rawInput)) {
+            is ByokApiKeyParser.KeyInputDiagnosis.Invalid -> {
+                _uiState.update {
+                    it.copy(
+                        testStatus = ApiKeyTestStatus.Error(diagnosis.message),
+                        inputHint = null
+                    )
+                }
+            }
+            is ByokApiKeyParser.KeyInputDiagnosis.Warning -> {
+                _uiState.update { it.copy(inputHint = diagnosis.hint) }
+                verifyAndSaveKey(
+                    keyToTest = diagnosis.sanitizedKey,
+                    saveOnSuccess = true,
+                    clearDetectedOnSuccess = false
+                )
+            }
+            is ByokApiKeyParser.KeyInputDiagnosis.ValidCandidate -> {
+                _uiState.update { it.copy(inputHint = null) }
+                verifyAndSaveKey(
+                    keyToTest = diagnosis.sanitizedKey,
+                    saveOnSuccess = true,
+                    clearDetectedOnSuccess = false
+                )
+            }
+        }
+    }
+
+    private fun verifyAndSaveKey(
+        keyToTest: String,
+        saveOnSuccess: Boolean,
+        clearDetectedOnSuccess: Boolean
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(testStatus = ApiKeyTestStatus.Testing) }
             val result = secureKeyManager.testConnection(keyToTest)
             when (result) {
                 is SecureKeyManager.ConnectionTestResult.Success -> {
-                    if (inputKey.isNotBlank()) {
-                        secureKeyManager.saveGeminiApiKey(inputKey)
+                    if (saveOnSuccess) {
+                        secureKeyManager.saveGeminiApiKey(keyToTest)
                     }
                     _uiState.update {
                         it.copy(
                             testStatus = ApiKeyTestStatus.Success,
                             hasApiKey = true,
                             maskedApiKey = secureKeyManager.getMaskedApiKey(),
-                            currentApiKeyInput = ""
+                            currentApiKeyInput = "",
+                            inputHint = null,
+                            detectedClipboardKey = if (clearDetectedOnSuccess) null else it.detectedClipboardKey
                         )
                     }
                 }
@@ -116,7 +256,8 @@ class SettingsViewModel(
                 hasApiKey = false,
                 maskedApiKey = "未設定",
                 currentApiKeyInput = "",
-                testStatus = ApiKeyTestStatus.Idle
+                testStatus = ApiKeyTestStatus.Idle,
+                inputHint = null
             )
         }
     }

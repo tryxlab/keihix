@@ -75,11 +75,13 @@ class SecureKeyManager(context: Context) {
     }
 
     /**
-     * APIキーの形式簡易バリデーション (Google AI Studio のキーは通常 'AIzaSy' で始まる39文字)
+     * APIキーの形式簡易バリデーション (Google AI Studio のキーは 'AQ.' または 'AIzaSy' 形式)
      */
     fun isValidFormat(apiKey: String): Boolean {
         val trimmed = apiKey.trim()
-        return trimmed.startsWith("AIzaSy") && trimmed.length in 35..45
+        val isLegacy = trimmed.startsWith("AIza") && trimmed.length in 35..55
+        val isAuthKey = trimmed.startsWith("AQ.") && trimmed.length in 28..125
+        return isLegacy || isAuthKey
     }
 
     /**
@@ -93,12 +95,13 @@ class SecureKeyManager(context: Context) {
         }
 
         try {
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite?key=$trimmedKey")
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite")
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8000
                 readTimeout = 8000
                 setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-goog-api-key", trimmedKey)
             }
 
             val responseCode = connection.responseCode
