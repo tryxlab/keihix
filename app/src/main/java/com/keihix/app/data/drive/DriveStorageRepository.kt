@@ -1,6 +1,7 @@
 package com.keihix.app.data.drive
 
 import android.content.Intent
+import com.google.api.client.googleapis.extensions.android.gms.auth.GoogleAuthIOException
 import com.google.api.client.googleapis.extensions.android.gms.auth.UserRecoverableAuthIOException
 import com.google.api.client.http.ByteArrayContent
 import com.google.api.services.drive.Drive
@@ -88,11 +89,8 @@ class GoogleDriveStorageRepository(
             )
             folderCache[year] = hierarchy
             Result.success(hierarchy)
-        } catch (e: UserRecoverableAuthIOException) {
-            onConsentRequired?.invoke(e.intent)
-            Result.failure(IllegalStateException("Google Drive へのアクセス許可が必要です。表示される同意画面で許可してください。", e))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(mapToFailureException(e))
         }
     }
 
@@ -104,13 +102,24 @@ class GoogleDriveStorageRepository(
         extension: String
     ): DriveSaveResult = withContext(Dispatchers.IO) {
         val drive = driveServiceProvider() ?: return@withContext DriveSaveResult.Error(
-            "Google Drive にサインインしていません。設定画面から連携してください。"
+            message = "Google Drive にサインインしていません。設定画面から連携してください。",
+            isRetryable = false
         )
 
         try {
             // 1. フォルダ階層の解決
-            val hierarchy = ensureFolderHierarchy(year).getOrElse {
-                return@withContext DriveSaveResult.Error("Drive フォルダ構成の作成に失敗しました: ${it.localizedMessage}", it)
+            val hierarchy = ensureFolderHierarchy(year).getOrElse { err ->
+                val isNonRetryable = isNonRetryableAuthError(err)
+                val message = if (isNonRetryable) {
+                    err.localizedMessage ?: "Google Drive の認証に失敗しました（設定画面で再連携してください）。"
+                } else {
+                    "Drive フォルダ構成の作成に失敗しました: ${err.localizedMessage ?: err::class.simpleName}"
+                }
+                return@withContext DriveSaveResult.Error(
+                    message = message,
+                    cause = err,
+                    isRetryable = !isNonRetryable
+                )
             }
 
             // 2. アップロード先フォルダと相対パスの決定
@@ -149,18 +158,19 @@ class GoogleDriveStorageRepository(
                 csvUpdated = csvUpdated,
                 transaction = transaction
             )
-        } catch (e: UserRecoverableAuthIOException) {
-            onConsentRequired?.invoke(e.intent)
-            DriveSaveResult.Error("Google Drive へのアクセス許可が必要です。同意画面で許可したあと再度お試しください。", e)
         } catch (e: Exception) {
-            val raw = "${e::class.simpleName}: ${e.localizedMessage.orEmpty()} ${e.cause?.localizedMessage.orEmpty()}"
-            val lower = raw.lowercase()
-            val message = if ("auth" in lower || "token" in lower || "consent" in lower || "401" in lower || "403" in lower) {
-                "Google Drive の認証に失敗しました（OAuth 同意またはアプリの署名 SHA-1 を確認し、設定画面で再連携してください）。"
+            val mapped = mapToFailureException(e)
+            val isNonRetryable = isNonRetryableAuthError(mapped) || isNonRetryableAuthError(e)
+            val message = if (isNonRetryable) {
+                mapped.localizedMessage ?: "Google Drive の認証に失敗しました（設定画面で再連携してください）。"
             } else {
-                "保存中にエラーが発生しました: ${e.localizedMessage}"
+                "保存中にエラーが発生しました: ${mapped.localizedMessage ?: mapped::class.simpleName}"
             }
-            DriveSaveResult.Error(message, e)
+            DriveSaveResult.Error(
+                message = message,
+                cause = mapped,
+                isRetryable = !isNonRetryable
+            )
         }
     }
 
@@ -200,11 +210,8 @@ class GoogleDriveStorageRepository(
                     createdTimeMillis = created.createdTime?.value
                 )
             )
-        } catch (e: UserRecoverableAuthIOException) {
-            onConsentRequired?.invoke(e.intent)
-            Result.failure(IllegalStateException("Google Drive へのアクセス許可が必要です。表示される同意画面で許可してください。", e))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(mapToFailureException(e))
         }
     }
 
@@ -234,11 +241,8 @@ class GoogleDriveStorageRepository(
                 )
             }
             Result.success(items)
-        } catch (e: UserRecoverableAuthIOException) {
-            onConsentRequired?.invoke(e.intent)
-            Result.failure(IllegalStateException("Google Drive へのアクセス許可が必要です。表示される同意画面で許可してください。", e))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(mapToFailureException(e))
         }
     }
 
@@ -251,11 +255,8 @@ class GoogleDriveStorageRepository(
             val out = ByteArrayOutputStream()
             drive.files().get(fileId).executeMediaAndDownloadTo(out)
             Result.success(out.toByteArray())
-        } catch (e: UserRecoverableAuthIOException) {
-            onConsentRequired?.invoke(e.intent)
-            Result.failure(IllegalStateException("Google Drive へのアクセス許可が必要です。表示される同意画面で許可してください。", e))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(mapToFailureException(e))
         }
     }
 
@@ -267,11 +268,8 @@ class GoogleDriveStorageRepository(
         try {
             drive.files().delete(fileId).execute()
             Result.success(Unit)
-        } catch (e: UserRecoverableAuthIOException) {
-            onConsentRequired?.invoke(e.intent)
-            Result.failure(IllegalStateException("Google Drive へのアクセス許可が必要です。表示される同意画面で許可してください。", e))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(mapToFailureException(e))
         }
     }
 
@@ -291,11 +289,8 @@ class GoogleDriveStorageRepository(
             val out = ByteArrayOutputStream()
             drive.files().get(csvFileId).executeMediaAndDownloadTo(out)
             Result.success(out.toByteArray())
-        } catch (e: UserRecoverableAuthIOException) {
-            onConsentRequired?.invoke(e.intent)
-            Result.failure(IllegalStateException("Google Drive へのアクセス許可が必要です。表示される同意画面で許可してください。", e))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(mapToFailureException(e))
         }
     }
 
@@ -319,12 +314,55 @@ class GoogleDriveStorageRepository(
             val media = ByteArrayContent("text/csv; charset=UTF-8", csvBytes)
             drive.files().update(csvFileId, null, media).execute()
             Result.success(Unit)
-        } catch (e: UserRecoverableAuthIOException) {
-            onConsentRequired?.invoke(e.intent)
-            Result.failure(IllegalStateException("Google Drive へのアクセス許可が必要です。表示される同意画面で許可してください。", e))
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(mapToFailureException(e))
         }
+    }
+
+    private fun mapToFailureException(e: Exception): Throwable {
+        if (e is UserRecoverableAuthIOException) {
+            onConsentRequired?.invoke(e.intent)
+            return IllegalStateException(
+                "Google Drive へのアクセス許可が必要です。表示される同意画面で許可してください。",
+                e
+            )
+        }
+        val raw = generateSequence(e as Throwable) { it.cause }
+            .take(10)
+            .joinToString(" ") { "${it::class.simpleName.orEmpty()} ${it.localizedMessage.orEmpty()}" }
+            .lowercase()
+        val isAuthFailure = isNonRetryableAuthError(e) ||
+            "auth" in raw || "token" in raw || "consent" in raw || "401" in raw || "403" in raw
+        if (isAuthFailure) {
+            return IllegalStateException(
+                "Google Drive の認証に失敗しました（OAuth 同意・パッケージ名・署名 SHA-1 を確認し、設定画面で再連携してください）。",
+                e
+            )
+        }
+        return e
+    }
+
+    private fun isNonRetryableAuthError(t: Throwable): Boolean {
+        val markers = listOf(
+            "googleauth",
+            "unregistered_on_api_console",
+            "userrecoverableauth",
+            "認証",
+            "許可",
+            "同意",
+            "未連携",
+            "サインイン"
+        )
+        return generateSequence(t) { it.cause }
+            .take(10)
+            .any { err ->
+                err is UserRecoverableAuthIOException ||
+                    err is GoogleAuthIOException ||
+                    markers.any { marker ->
+                        marker in err::class.simpleName.orEmpty().lowercase() ||
+                            marker in err.localizedMessage.orEmpty().lowercase()
+                    }
+            }
     }
 
     private fun updateCsvLog(
